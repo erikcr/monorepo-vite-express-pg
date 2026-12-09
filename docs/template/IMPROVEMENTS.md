@@ -826,6 +826,30 @@ limit reached blocks all CI (Trust XP, 2026-10-28).
 4. **Skip docs-only changes:** only `docs/**` and root `*.md`, never `AGENTS.md`, `CLAUDE.md`,
    `.agents/` or `.claude/`, compared with `--no-renames` so code moved into `docs/` still runs. As
    `lib/ci/src/docs-only.ts` with a test, like `tests-with-code`.
+
+**Added 2026-12-09** (Phase M's review: Trust XP's Plans 53 D2 and 61, its audit's A26 and A28):
+- **Step 2 goes further.** Today E2E waits for Build (`ci.yml:136`), and Build waits for every
+  check (`ci.yml:122`), though E2E builds its own sites (`e2e/playwright.config.ts:27`). E2E needs
+  no other job, so it runs beside Test. Static checks build the bundles with `vite build`, without
+  the second `tsc -b` that the sites' `build` scripts run after Typecheck, and the Build job goes.
+  Estimated: E2E's result about 2 minutes sooner. Trust XP `dc28b903`: a 7.2-minute median PR run,
+  down from 9.5–15.
+- **Step 3 covers PRs too.** The lookup runs on every event, so a promotion PR, whose tree is
+  `staging`'s, skips what `staging`'s PR passed. Trust XP's promotions went from about 13 minutes
+  to under 20 seconds (`23e93b13`).
+- **Step 3 trusts only a run that passed.** A PR run uses the PR's own `ci.yml`, so any branch can
+  upload an artifact with that name. Find the artifact through the run that made it, and accept it
+  only from this workflow, on this repository, in a run whose `CI passed` succeeded.
+- **Step 4 protects every file agents load.** A nested `.claude/` or `.agents/`,
+  `CLAUDE.local.md`, and any capitalisation of these names count as code, not docs (macOS doesn't
+  tell `claude.md` from `CLAUDE.md`). A docs-only push skips only when the branch's last run
+  passed, so a red branch stays red.
+- **Step 5, not yet:** a test job runs only when the PR touches its packages or what they depend
+  on, from the PR's own `--no-renames` diff (Trust XP's `affected-jobs.sh` and `test-jobs.json`,
+  `a1be66a8`). A guard test fails when a test reads another package's file without declaring it
+  (`978b4141`), and any failure in the detection runs everything. The template's test job takes
+  2:13; it's worth building once a project's takes about 5 minutes.
+
 **Files:** `.github/workflows/ci.yml`, `lib/ci/src/`, `docs/DEPLOYMENTS.md` (the push run may now
 skip; Railway's "Wait for CI" still sees `CI passed`).
 **Accept:** on a scratch repo, as P.3 was: a PR with a lint error fails; a docs-only PR skips; a
@@ -859,6 +883,12 @@ wrongly accepted, in seconds.
 - zizmor on workflow changes, and `persist-credentials: false` on every checkout.
 - pnpm's `trustPolicy: no-downgrade`, `blockExoticSubdeps` and `strictDepBuilds`, after
   confirming a clean frozen install.
+- **Added 2026-12-09, check first** (Trust XP audit A27, unverified in either repo):
+  `deploy-sites.yml` (the four deploy hooks) and `deploy-check.yml` (the bypass secrets) start on
+  every `deployment_status` event, Vercel's previews included. If GitHub runs the workflow file
+  from the deployed commit, a pushed branch with a preview runs its own copy, `if:` included, with
+  those secrets. If it does, move them into `production` and `staging` GitHub environments that
+  only their branches can use.
 **Files:** `.github/workflows/ci.yml`, the git hooks, `pnpm-workspace.yaml`, `docs/TESTING.md`.
 **Accept:** each check fails on a planted problem (a fake key, a 500 route, an unpinned action).
 
@@ -879,6 +909,10 @@ differs, which nobody reading the email sees.
 **Change:** a `[Staging]` prefix on the sender's name outside production; an optional `replyTo` on
 `Email` (an invitation's goes to the inviter); and a staging allow-list of recipient domains, where
 other addresses are only logged (Trust XP Plans 56 G15 and 58).
+**Added 2026-12-09** (Trust XP audit A41): an org's name reaches the subject (`Join ${orgName}`,
+`routes/members.ts:379`), and `oneLine` (`lib/email.ts:89`) only folds whitespace. Strip format
+and control characters (`\p{Cf}`, `\p{Cc}`) from names that reach email: U+202E reverses the text
+after it.
 **Files:** `lib/email.ts`, `@repo/env`, `email.test.ts`, `.env.example`.
 **Accept:** tests for each; production's sender unchanged.
 
@@ -896,8 +930,21 @@ most to a product whose main action is "click the link in this email" (Trust XP 
   then `quarantine`; CAA records listing every issuer in use; no wildcard DNS records; remove
   subdomains that point at nothing.
 - A `security.txt` and a short `SECURITY.md` at the root, with scope and safe harbour.
-**Files:** `docs/SECURITY.md`, `SECURITY.md`, the provisioning skills, `new-project` (the promises
-table). **Accept:** a project made from the template has each, filled in by the skills.
+- **Added 2026-12-09: accounts, before anything is created** (Trust XP Plan 64). Trust XP is moving
+  every service out of personal accounts and shared teams, which costs seats and means redoing
+  deploy hooks, bypass secrets and preview origins. A first step in `DEPLOYMENTS.md`'s "Setting up
+  a new project":
+  - each service in an account that holds only this project, owned by a project address, with a
+    second admin, both using 2FA;
+  - vendor mail (billing, alerts, security notices) goes to an owner's address, never `support@`;
+  - staff grants and alert addresses are project addresses, not personal ones.
+
+  `docs/SERVICES.md`, filled in by the provisioning skills, says what each service does, which
+  account holds it, and where the code and config use it. Credentials go in a password manager,
+  never there.
+**Files:** `docs/SECURITY.md`, `docs/SERVICES.md`, `SECURITY.md`, `DEPLOYMENTS.md`, the
+provisioning skills, `new-project` (the promises table). **Accept:** a project made from the
+template has each, filled in by the skills.
 
 ### S.9 `[ ]` Smaller API items
 - **Clerk calls have no timeout** (`identity.ts`), and a Clerk outage answers 401, as if signed
@@ -908,7 +955,15 @@ table). **Accept:** a project made from the template has each, filled in by the 
 - **The invitation link sits in `pgboss.job` for 7 days** (pg-boss keeps completed jobs that long),
   while `org_invitations` keeps only its hash. Accepting also needs the invited, verified email,
   so the risk is low; delete the job's data once sent, or shorten its retention.
-**Files:** `lib/identity.ts`, `lib/error-tracker.ts`, `jobs/`. **Accept:** a test for each.
+- **Added 2026-12-09** (Trust XP audit A40): **webhooks share the API's rate limiter** (`app.ts:97`
+  skips only `/health`). A large send's delivery events, from a few Resend addresses, can be
+  refused and retried, which delays the bounce handling. Skip the limiter for `/api/webhooks/`,
+  whose requests are signed.
+- **Added 2026-12-09** (A5): **Resend's webhook accepts unsigned events whenever `NODE_ENV` isn't
+  `production`** (`routes/webhooks.ts:62`). Refuse them whenever `RAILWAY_ENVIRONMENT_NAME` is set
+  too, so no deployed environment accepts them.
+**Files:** `lib/identity.ts`, `lib/error-tracker.ts`, `jobs/`, `app.ts`, `routes/webhooks.ts`.
+**Accept:** a test for each.
 
 ### S.10 `[ ]` Agent process: a session's scope, and a review on every PR
 - **A `session-charter` skill** (Trust XP `e672cc76`, `20483204`): each session has one kind of
@@ -921,6 +976,160 @@ table). **Accept:** a project made from the template has each, filled in by the 
 - **Not taken:** Trust XP's batched PRs (2dd0b516, cbe59abd). The template promotes small and
   often, and S.2 makes small PRs cheap. `DEPLOYMENTS.md` gains one line instead: every push to an
   open PR is a full CI run, so push when the PR is ready.
+
+---
+
+## Phase M — From Trust XP's phone, CI and audit work (2026-12-09)
+
+A review of Trust XP's changes from 2026-11-11 to 2026-12-09: Plans 59–67, which cover its second
+security audit, settings and layout on phones, a faster CI, and tracking work in GitHub Issues.
+Three of its findings were also the template's, and open PRs already fix them:
+- #8: a staff email granted again goes back to the account it was linked to (A12);
+- #9: the query cache survives a sign-out in the same tab (A30);
+- #10: `freeHandle` runs one query per taken handle (A37).
+
+Findings that change an item not yet built are written into that item, each marked "Added
+2026-12-09": S.2, S.5, S.7, S.8 and S.9. The new items are below. What only some projects need
+went to `CAPABILITIES.md`.
+
+### M.1 `[ ]` Fields are 16 px on phones
+**Problem:** iOS Safari zooms in on a focused field whose text is under 16 px, and leaves the
+page zoomed. Both apps' fields are `text-sm`, 14 px (`artifacts/web/src/components/ui.tsx:60`), and
+admin's org search is `text-xs` (`artifacts/admin/src/pages/DashboardPage.tsx:146`).
+**Change:** from Trust XP `f6e90c31`. Add one unlayered rule to each app's `index.css`, so it beats
+Tailwind's utilities:
+
+```css
+@media (width < 48rem), (pointer: coarse) {
+  input, textarea, select { font-size: 16px; line-height: 1.25rem; }
+}
+```
+
+Desktop sizes don't change, and fields keep their height. Check Clerk's own fields (sign-in,
+Profile, Security) and, if they're smaller, set them through `appearance`. `UI.md` gains a rule:
+a field never sets its own font size.
+**Files:** `artifacts/{web,admin}/src/index.css`, `docs/UI.md`.
+**Accept:** at 375 px every field's computed font size is 16 px (M.2's run asserts it); at
+1280 px nothing changes.
+
+### M.2 `[ ]` Every page checked at phone width
+**Problem:** E2E runs on Desktop Chrome only (`e2e/playwright.config.ts:44,48`), and its layout
+checks (no scrollbar, no layout shift) look at the desktop page. Nothing would notice a page wider
+than a phone, or content cut off by an `overflow-hidden` ancestor. Admin's org table in its card is
+a likely first case.
+**Change:** from Trust XP `e61afc9e`. Copy `findLayoutProblems()`
+(`artifacts/platform/src/test/layout.ts`, about 160 lines, no dependencies). It reports a page
+wider than its viewport, controls or text cut off by an ancestor that clips them, content running
+out of its box, and SVG text under 10 px, ignoring whatever is inert behind a modal.
+- In the template it goes in `e2e/tests/fixtures.ts` as `expectFits(page)`, beside
+  `expectAccessible`.
+- Each page runs at 375 and 1280 px, with settings open at both.
+- Trust XP runs it in a Vitest browser project. The template's Playwright E2E needs no second
+  runner.
+- Tests assert "no problems", never a width.
+
+`UI.md` gains "Checking a change":
+- screenshots at 375 and 1280 px on the PR;
+- anything at the screen's edges, the keyboard or scrolling checked on a real iPhone through the
+  PR's preview (M.4), since Chromium has neither safe areas nor the iOS keyboard;
+- touch targets at least 44 px on a phone.
+**Files:** `e2e/tests/fixtures.ts`, `e2e/tests/{web,admin}.spec.ts`, `docs/UI.md`,
+`docs/TESTING.md` (each page fits at 375 px).
+**Accept:** shown red by an element wider than 375 px, and by text clipped inside an
+`overflow-hidden` box.
+
+### M.3 `[ ]` Settings fill the screen below 1024 px, and margins fit a phone
+**Problem:** from `md` (768 px) the settings dialog is a centred window, with its 224 px list
+beside the section. At 768 px that leaves the section about 480 px, while `UI.md:84` says it's
+"about 750 px wide". And `--spacing-page-x` is 2rem at every width (`artifacts/web/src/index.css:41`,
+admin's `:40`): 64 px of a 375 px screen.
+**Change:** from Trust XP `9d462237` and `dc2652b1`.
+- The dialog's `md:` classes become `lg:` (`SettingsDialog.tsx:110,122,166,182,193,199`). Below
+  1024 px it fills the screen and shows the list first, as it does on a phone today.
+- `UI.md:84` gives the narrowest a section gets beside the list: about 670 px, at 1024.
+- `--spacing-page-x` is 1rem below `sm`, in a `@media` block on `:root` as dark mode does it. Both
+  apps, so headers and pages stay aligned.
+- The settings list's items are 44 px tall on touch screens.
+**Files:** `artifacts/web/src/settings/SettingsDialog.tsx`, `artifacts/{web,admin}/src/index.css`,
+`docs/UI.md`; the dialog's E2E at 768 px.
+**Accept:** at 768 px settings fill the screen; M.2's check passes at 375 px.
+
+### M.4 `[ ]` PR previews reach the staging API
+**Problem:** `DEPLOYMENTS.md:163`: previews have no API. `CORS_ORIGIN` lists exact origins, and
+so does Clerk's `authorizedParties` (`lib/identity.ts:60`). So a change can't be tried on a phone,
+or shown to anyone, until it's on `staging`.
+**Change:** from Trust XP `684d942e`.
+- A `CORS_ORIGIN` entry may hold a `*`. It matches one run of lowercase letters and digits (a
+  preview's hash), never a hyphen or a dot, so another Vercel team whose name ends like ours can't
+  match.
+- `cors` takes the patterns as RegExps.
+- `identity.ts` drops `authorizedParties` and checks the token's `azp` against the same matcher. A
+  token without `azp` passes, as it does with Clerk.
+- `/provision-vercel` gives Preview the staging API's `VITE_API_URL` and the staging Clerk key, and
+  adds `https://<project>-*-<team>.vercel.app` to staging's `CORS_ORIGIN`.
+- Previews stay behind Vercel's login. The `-git-<branch>-` address isn't covered.
+**Files:** `lib/env/src/index.ts`, `.env.example`, `artifacts/api-server/src/app.ts`,
+`lib/identity.ts`, `provision-vercel`, `DEPLOYMENTS.md`.
+**Tests:** the matcher (a preview matches; another team, a dot or a hyphen doesn't); a token whose
+`azp` is another site is refused.
+**Accept:** a preview signs in and lists records from staging.
+
+### M.5 `[ ]` A writing style guide
+**Problem:** `UI.md` says how pages behave, not how they're worded, so each project and each agent
+words things its own way. Trust XP wrote its guide (`docs/reference/i18n.md` §8b, 2026-12-07)
+after a pass over every English string found title case, "1 pulses", and one promise given as
+different figures in different places (`fcedc3f7`, `5c97ed51`, `d9b96c78`, `c9888a33`).
+**Change:** a "Writing" section in `UI.md`, the generic part of Trust XP's guide:
+- **Case:** sentence case for titles, headings, buttons, tabs, labels and email subjects. Capitals
+  only for names.
+- **Numbers:**
+  - numerals for counts and measures;
+  - a singular for 1 ("1 member"), and zero takes the plural;
+  - units as words ("minutes", not "min");
+  - one figure everywhere for what the product promises in several places, from code where it can
+    be;
+  - dates and numbers come from the formatter, never typed into a string.
+- **Voice:**
+  - "you" for the reader, and "we" only for something the product did;
+  - plain words, short sentences, active voice;
+  - an error says what happened and what to do, without blaming the reader;
+  - no exclamation marks, and no sales words.
+- **Punctuation:** "…" (one character) for work in progress and for fields that invite typing. Full
+  stops end sentences, even one standing alone, and nothing else: not buttons, labels or headings.
+- **Length:** a button is a verb and its object, one to three words; navigation and tabs one or
+  two.
+- `new-project` asks for US or UK spelling and records it in `PROJECT.md`. Only copy follows it:
+  code and API fields keep theirs.
+**Files:** `docs/UI.md`, the `new-project` skill, and both apps' copy where it breaks a rule.
+**Accept:** every string in both apps follows it, checked once by hand.
+
+### M.6 `[ ]` Tracking work in GitHub Issues (revisit in January 2027)
+**Problem:** Trust XP's Plan 67 found its plan files hard to follow:
+- 18 files and about 3,300 lines, each mixing context, decisions, backlogs and tasks;
+- a hand-kept board that drifted;
+- reviewing status meant reading every file, and each planning change cost a commit.
+
+A project made from the template starts with the same `docs/plans/` and board.
+**What Trust XP did (2026-12-08):**
+- One GitHub Project. A goal issue (label `goal`) holds what the work is for, **Done when** and
+  **Decisions**; under it are sub-issues of one commit or one step each.
+- An Owner field (each person, and `dev` for agents) replaces the step tags.
+- Six statuses: Proposed, Ready, In progress, On staging, Waiting, Done.
+- Commits end with `Closes #N`, which closes the issue when the promotion reaches `main`.
+- `execute-issues` replaces `execute-plan`, and `scripts/issue-status.sh` sets a Project field.
+- Decisions about the system still go into `docs/` in the PR that implements them.
+**Why wait:** Trust XP moved on 2026-12-08 and hasn't used it yet. In January, check how it held:
+whether statuses stayed current, whether agents took the right item, and what needing `gh`'s
+`project` scope costs.
+**If adopted:**
+- `/provision-github` creates the Project, its fields and labels;
+- `issue-status.sh` reads the owner and project from the repo;
+- `new-project` writes the first goal instead of a plan;
+- the board leaves `docs/README.md`, and `AGENTS.md`'s "Start of a session" and `execute-plan`
+  change.
+**Now, either way:** the board's `(deferred)` status goes. Work that waits for an outside event
+sits in a "Waits for <event>" list in the live plan it belongs to (Trust XP, 2026-12-07), rather
+than in a plan of its own that nobody reads.
 
 ---
 
@@ -971,3 +1180,4 @@ table). **Accept:** a project made from the template has each, filled in by the 
 | 2026-10-30 | L.1 | Copied from Jig & Kerf, plus `pnpm ports assign`: each project's own block of ports, hashed from its folder name, as a step in `/new-project`, setup and the quickstart. Found through a 500 on every signed-in request: a native PostgreSQL 16 on 5432 answered in place of the project's container, with a stale `appdb`, while `/health` passed |
 | 2026-10-29 | 0.5 and 0.6 proposed | Two defects Jig & Kerf's E2E turned up. 0.5: a staff account's first two requests at once, one refused 403 (fixed there, ready to copy). 0.6: the worker takes one job per queue every 2 seconds, so a burst of emails waits in line; the E2E server's polling is fixed there, production's choice is open |
 | 2026-11-10 | Trust XP review; six fixes, two tests | Trust XP's changes since 2026-10-22 reviewed. Fixed, each test shown red: (1) sign-in passed `forceRedirectUrl`, which beats `redirect_url`, so a signed-out invitee lost their invitation (now `fallbackRedirectUrl`; the E2E opens the link signed out, first run in CI since this machine has no Clerk keys); (2) the code Clerk emails to trust a new browser counted as staff's second factor (now also `twoFactorEnabled`); (3) drizzle's failed-query errors put the query's values in logs, Sentry and pg-boss job rows, and a NUL in a request made a 500 at will; (4) the rate limiter keyed on Railway's proxy, not the client (now `X-Real-IP`); (5) a removed, demoted or departed admin's invitations stayed valid (migration 0008 cascades `invited_by`); (6) a database down at startup left the API down after Railway's 3 restarts (startBoss retries for 5 minutes), and Resend had no timeout. New tests: a record is reached only from its own org even by someone in both; every request string has a `maxLength` (found the page cursor unbounded; now 200). Proposed S.1–S.10. Eight entries to `CAPABILITIES.md` (loading pages by route, a searchable dropdown, row-level security, a security event log, other languages, billing, AI, schedules per org), and the demo and handle-rename entries amended |
+| 2026-12-09 | Trust XP review 2; Phase M proposed | Trust XP's changes from 2026-11-11 to 2026-12-09 reviewed (Plans 59–67). Three of its audit's findings were also the template's and already have open PRs: #8 (a re-granted staff email), #9 (the cache after sign-out), #10 (`freeHandle`). Proposed M.1–M.6: 16 px fields on phones, every page checked at 375 px, settings full screen below 1024 px with phone margins, PR previews on the staging API, a writing style guide, and GitHub Issues for tracking (revisit in January 2027). Added to S.2 (E2E beside Test with no Build job, promotion PRs skip, the tested-tree artifact trusted only from a passing run, every agent file counted as code, per-package test jobs for later), S.5 (secrets in `deployment_status` workflows, to check), S.7 (control characters in org names), S.8 (accounts and `docs/SERVICES.md`) and S.9 (webhooks off the rate limiter, Resend unsigned events refused on Railway). `CAPABILITIES.md` gains settings as a sheet on phones, staff re-confirming before sensitive actions, suspending an org, our own orgs marked internal, and usage analytics; the PWA and row-level security entries are amended. Not taken: translations, anonymity and scoring, the partner demo, Ask the Book's side panel, the fixed top bar, chart values on tap, a show-password button (Clerk has one), running frontend tests one package at a time |

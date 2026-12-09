@@ -135,6 +135,18 @@ Add an entry when a review or discussion turns up something worth having later.
   - About 30 KB gzipped, with Radix Popover and cmdk.
 - **Start from:** Trust XP's `lib/ui/src/Dropdown.tsx`, with its tests' jsdom stubs and `chooseOption` helper (Plan 55).
 
+### Settings as a sheet on phones and tablets
+
+- **Build it when:** people change settings on phones often, or a section doesn't work full screen: a long form under the keyboard, or a step that needs its own save. Until then, the dialog filling the screen on phones and narrow tablets is enough.
+- **Shape:**
+  - **The frame:** below 1024 px, a bottom sheet (Trust XP uses Base UI's Drawer) instead of the dialog. Sheet or dialog is decided when settings open and kept until they close, so rotating an iPad never remounts a draft. Parts follow the frame they're in (`useSettingsFrame()`), never the window.
+  - **Parts built for a phone:** 17 px text, rows at least 44 px tall, and choices as a native `<select>` so the phone's own picker opens.
+  - **Saving:** an explicit save takes the sheet's title bar ("Cancel · Save"). Dragging the sheet down is one more way out, so the unsaved-changes guard holds it like the others, and a refused drag springs back.
+  - **Lists and entry:** on a phone the account button opens the section list. Lists become two-line rows with a "…" menu ("A '…' menu on each row"). No swipe actions: they're hard to find, and they compete with Safari's back swipe.
+  - **The screen's edges:** anything drawn to them needs `viewport-fit=cover` in the viewport meta tag and `env(safe-area-inset-*)` padding, plus room for the keyboard.
+- **Check it** on a real iPhone, through a PR preview: Chromium has neither safe areas nor the iOS keyboard.
+- **Start from:** Trust XP's `docs/reference/platform-ui.md` ("Settings as a sheet below `lg`") and commits `15399929`, `68e5a4f6`, `3156b362` and `f5540718` (Plan 63).
+
 ## Structure
 
 These change the template's assumptions (`ARCHITECTURE.md`, "What the template assumes"). They're bigger than an interface pattern, so each one starts as a plan of its own.
@@ -184,6 +196,35 @@ These change the template's assumptions (`ARCHITECTURE.md`, "What the template a
   - **Staff's grants link as they do now,** by verified email on first sign-in, so moving is cheap: an existing `platform_staff` row needs its `clerk_user_id` cleared, and each person signs in to the new application.
   - **Its costs:** a second application in every project's setup, two more secrets, changes to `/provision-railway` and `/provision-vercel`, `deploy-targets.ts`, and the E2E job's staff keys. Staff need a separate account to use the web app as a customer. Requiring MFA in a production instance needs Clerk Pro; TrustXP switches it with `MFA_REQUIRED`.
 - **Start from:** TrustXP's `docs/plans/38-access-foundation.md` (D3, D12) and `artifacts/api-server/src/lib/staff-clerk.ts`.
+
+### Staff confirm it's them again before sensitive actions
+
+- **Build it when:** admin can do something that grants access or is hard to undo: giving staff or partner roles, suspending or deleting an org, changing an org's settings for it. Today admin only reads (`GET /api/admin/orgs`), and the 12-hour second-factor age covers that.
+- **Shape:**
+  - `requireStaff(permission, { reconfirm: true })` requires that the session verified its factors in the last 10 minutes (Clerk's `fva` claim). If it didn't, the API answers with Clerk's reverification error, and admin's `useReverification` opens Clerk's prompt and retries the request.
+  - `route-access.test.ts` lists such a route as `<permission> (re-confirmed)`, so a sensitive route without it stands out in review.
+  - Every other staff route keeps the 12-hour age.
+- **Start from:** Trust XP's `artifacts/api-server/src/middleware/require-staff.ts` and admin's `src/lib/api.ts` (commit `b476efd9`, its second audit's A11).
+
+### Suspending an org
+
+- **Build it when:** staff need to stop an org (abuse, or a payment that won't come) without deleting it.
+- **Shape:**
+  - `orgs.status` gains `suspended`. `requireOrg` refuses writes with 403 `org_suspended`, while reads (and billing, if there is any) stay open, so the customer can see why and fix it.
+  - Jobs for a suspended org skip it, including those already queued.
+  - Suspending and reactivating are staff routes that re-confirm (above) and write a security event ("A log of security events").
+  - A status read in only one place stops only one thing: Trust XP's suspension stopped new pulses, while invitations, reminders and settings went on (its second audit's A36).
+- **Start from:** that finding, in Trust XP's GitHub Issues.
+
+### Our own orgs, marked internal
+
+- **Build it when:** production holds our own test orgs beside customers, and something counts customers: billing totals, admin analytics, an attention queue.
+- **Shape:**
+  - `orgs.is_internal`, `NOT NULL DEFAULT false`, shown in admin as Internal or External and set by staff.
+  - It says who the org is for, nothing more: an internal org sends, bills and emails like any other, since testing needs that.
+  - One shared SQL condition leaves internal orgs out of every cross-customer number. Operations views (job queues, the audit log, recent activity) keep every org, because a test org's failing job still matters.
+  - Staff choose it when they create an org and can change it later. Existing orgs start external, so no number moves until staff mark their own.
+- **Start from:** Trust XP's Plan 66 (`c4f5fa48:docs/plans/66-internal-orgs.md`).
 
 ### Sharing with people who have no account
 
@@ -279,6 +320,7 @@ These change the template's assumptions (`ARCHITECTURE.md`, "What the template a
   - **Installable, online only (start here):** a web app manifest (name, icons, `display: "standalone"`, `start_url: "/app"`, theme and background colors from the brand tokens), icons including `apple-touch-icon` for iOS, and `theme-color` and `apple-mobile-web-app-*` meta tags in `index.html`. No service worker, so every load is the deployed version. The CSP needs nothing new: `manifest-src` falls back to `default-src 'self'`.
   - **Offline:** a service worker, generated at build time (Workbox, for example through `vite-plugin-pwa`; check that it supports the Vite version). It precaches the app shell, so pages open without a network. Serve the worker with `Cache-Control: no-cache` (a header in `vercel.json`), and show "A new version is available" rather than updating silently. `worker-src 'self'` is already in the CSP. API data offline is the real work: which records are cached, how edits made offline are queued and synced, and what happens on conflict. Plan that as its own feature; the session token can't be refreshed offline, so writes wait for the connection.
 - **iPhone and iPad:** there's no install prompt; people use Share → Add to Home Screen, so the app should say how. An installed app has its own storage and cookies, separate from Safari's, so people sign in once more after installing. Web push works only for an installed app (iOS 16.4+). `vercel.json`'s `Permissions-Policy` turns off the camera, microphone and location: allow the ones a feature needs (a live camera view needs `camera`; a file input with `capture` that opens the camera app doesn't).
+- **The screen's edges:** a translucent status bar (`apple-mobile-web-app-status-bar-style: black-translucent`) draws the page under the notch and the home indicator. Add `viewport-fit=cover` to the viewport meta tag, and `env(safe-area-inset-*)` padding on the header and on anything else at an edge (Trust XP `2573cbea`).
 - **Check it:** Lighthouse's installability checks in CI, and an E2E test that `/manifest.webmanifest` serves the expected name and start URL. Install it on a real iPad before calling it done.
 - **Start from:** web.dev's PWA guides (https://web.dev/learn/pwa/) and, for offline, `vite-plugin-pwa` (https://vite-pwa-org.netlify.app/).
 
@@ -309,6 +351,10 @@ These change the template's assumptions (`ARCHITECTURE.md`, "What the template a
   - Child tables carry their own `org_id`, rather than policies that join (the template already requires it: `tenancy-schema.test.ts`).
 - **Tests:** the whole API suite runs as the app role, not only an RLS test, so a query outside a tenant fails CI, and so does a new org table without a policy. The test database (`createTestDb`) creates the roles too.
 - **Risk:** a missing tenant context returns empty results, not an error, so a bug looks like "no data". `withTenant` throws on an empty org list, and staging soaks for days before production.
+- **Keep it on** (Trust XP's second audit, A2, A9, A23 and A25):
+  - **Refuse to start without it.** Postgres skips every policy for a table's owner, so a `DATABASE_URL` set back to the owner's (after a restore, or a rushed rotation) turns RLS off without a sign. At startup the API checks that its role owns no tables and has no `BYPASSRLS`, and refuses to start otherwise.
+  - **A destructive script checks the database it writes to.** A guard that checks `DATABASE_URL` while the pool writes through `SYSTEM_DATABASE_URL` passes a local URL and drops a remote database. Check the URL of the pool that runs the statement.
+  - **A table that mixes global and per-org rows** is read inside the tenant too. Otherwise the first per-org row written to it leaks.
 - **Start from:** Trust XP's Plan 40 (closed; its last version is at `0cb4edd8^:docs/plans/40-row-level-security.md`) and `docs/reference/access-model.md` §7.
 
 ### A log of security events
@@ -321,6 +367,16 @@ These change the template's assumptions (`ARCHITECTURE.md`, "What the template a
   - **Alerts** on what someone should look at: a new staff grant, a burst of 401s or 403s, refused webhook signatures.
   - Orgs see their own events in settings; staff see everyone's in admin.
 - **Start from:** Trust XP's `lib/db/src/schema/audit-events.ts`, and its Plan 56 G13, which found its app role could change and delete those rows and that their writes failed silently.
+
+### Usage analytics
+
+- **Build it when:** someone will act on which pages people use, and the privacy policy says it happens.
+- **Shape:**
+  - Vercel Web Analytics (`@vercel/analytics`): no cookies, and served from the site's own origin (`/_vercel/insights`), so the CSP's `'self'` already allows it. Check that the SPA rewrite doesn't catch that path.
+  - `<Analytics beforeSend={pathOnly} />` in the root layout sends the path only, since query strings and hashes can carry tokens (an invitation link, a checkout session).
+  - `web` only: not admin, local dev or a demo.
+  - Turning it on in the Vercel project is the release step, once the privacy policy names it.
+- **Start from:** Trust XP's `artifacts/platform/src/lib/analytics.ts` and its test (commit `c20374fb`), which replaced Google Analytics.
 
 ### The product in other languages
 
